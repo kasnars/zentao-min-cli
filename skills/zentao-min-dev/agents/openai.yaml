@@ -1,0 +1,4 @@
+interface:
+  display_name: "禅道 Mini 开发"
+  short_description: "拉取指派给我的禅道缺陷，查看截图与需求，修复自测并转交复测"
+  default_prompt: "用 $zentao-min-dev 查看指派给我的激活 Bug 和截图，列出修复优先级。"
