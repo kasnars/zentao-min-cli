@@ -121,6 +121,8 @@ export async function bugs(c: Client, op: string, arg: string, o: Options) {
     const created = await c.api("products/" + product + "/bugs", "POST", {
       product,
       openedBuild: ["trunk"],
+      type: "codeerror",
+      pri: 3,
       ...data,
     });
     const bug = await c.get(numberId(created.id));

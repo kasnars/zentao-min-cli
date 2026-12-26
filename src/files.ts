@@ -112,18 +112,38 @@ export async function comment(
   );
   await res.body?.cancel();
   const after = history(await c.get(bug.id));
-  const entry = after.find(
+  const oldIds = new Set(before.map((a) => String(a.id)));
+  const candidates = after.filter(
     (a) =>
       a.action === "commented" &&
-      a.actor === me.account &&
-      !before.some((old) => old.id === a.id) &&
-      [text.trim(), escaped].includes(a.comment),
+      a.id &&
+      !oldIds.has(String(a.id)) &&
+      [text.trim(), escaped].includes(a.comment) &&
+      (a.actor === me.account ||
+        a.actor === me.realname ||
+        a.actor?.account === me.account),
   );
-  check(entry, "备注未确认，请核对历史再决定是否重试");
-  check(
-    !file || Object.keys(entry.files || {}).length,
-    "备注已写入，附件未确认",
-  );
+  const uncertain = "备注未确认，请核对历史再决定是否重试";
+  check(candidates.length === 1, uncertain);
+  const [entry] = candidates;
+  if (typeof entry.actor === "string" && entry.actor !== me.account) {
+    const users = await c.pages("users", "users").catch(() => []);
+    const matches = users.filter(
+      (u) => u.realname === entry.actor || u.account === entry.actor,
+    );
+    check(matches.length === 1 && matches[0].account === me.account, uncertain);
+  }
+  if (file) {
+    const attached = Object.values<Row>(entry.files || {});
+    check(
+      attached.some(
+        (f) =>
+          f.title === basename(file) &&
+          (!f.addedBy || f.addedBy === me.account),
+      ),
+      "备注已写入，附件未确认",
+    );
+  }
   return entry;
 }
 export function timeLog(bug: Row) {

@@ -148,7 +148,7 @@ zt bug upload 123 --profile qa --file ./evidence.png --comment "两条订单记�
 zt bug assign 123 --profile qa --assigned-to developer --comment "请检查重复请求"
 ```
 
-需要关联需求时，在创建命令中加入 `--story 456`。未设置默认执行和模块时补充 `--execution` 和 `--module`。
+省略 `--type` 时默认使用 `codeerror`，省略 `--pri` 时默认使用 3。需要关联需求时，在创建命令中加入 `--story 456`。未设置默认执行和模块时补充 `--execution` 和 `--module`。
 
 ### 开发修复并交接
 
@@ -246,7 +246,7 @@ npm test      # 编译和离线测试，不访问禅道
 npm run test:docker -- 1 2 3 4 5
 ```
 
-该测试会创建、编辑、上传附件、流转并尝试删除测试 Bug，可能保留审计记录。请使用隔离的测试实例。
+如需验证开发和测试之间各自的双向转派，请在同一站点额外登录 `dev02`、`qa02` 两个独立配置，并在运行测试时设置 `ZT_TEST_TRANSFER=1`。该测试会创建、编辑、上传附件、流转并尝试删除测试 Bug，可能保留审计记录。请使用隔离的测试实例。
 
 欢迎通过 [Issues](https://github.com/kasnars/zentao-min-cli/issues) 反馈其他旧版本的兼容情况。请提供禅道版本与发行版、Node.js 版本、脱敏后的命令、预期行为和实际结果。请移除 Token、Cookie、内网地址和业务截图中的敏感内容。
 

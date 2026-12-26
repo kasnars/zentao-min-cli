@@ -160,3 +160,86 @@ test("bound client rejects foreign bug IDs before a comment", async () => {
   c.api = async () => ({ id: 4, status: "active", product: 456, project: 11 });
   await assert.rejects(bugs(c, "comment", "4", { comment: "wrong" }), /不属于/);
 });
+
+function commentClient(
+  actions,
+  users = [{ account: "alice", realname: "陈宇" }],
+) {
+  const c = new Client("https://example.org");
+  c.me = async () => ({ account: "alice", realname: "陈宇" });
+  c.pages = async () => users;
+  c.request = async () => new Response("");
+  let reads = 0;
+  c.get = async () => ({ id: 1, actions: reads++ ? actions : [{ id: "1" }] });
+  return c;
+}
+const note = { id: 2, actor: "陈宇", action: "commented", comment: "回归" };
+test("comment accepts account, structured actor and unique display name", async () => {
+  for (const actor of ["alice", { account: "alice" }, "陈宇"]) {
+    const c = commentClient([{ ...note, actor }]);
+    assert.equal((await bugs(c, "comment", "1", { comment: "回归" })).id, 2);
+  }
+});
+test("reject stale IDs, other actors, concurrent duplicates and ambiguous names", async () => {
+  for (const c of [
+    commentClient([{ ...note, id: 1 }]),
+    commentClient([{ ...note, actor: "bob" }]),
+    commentClient([note, { ...note, id: 3 }]),
+    commentClient(
+      [note],
+      [
+        { account: "alice", realname: "陈宇" },
+        { account: "bob", realname: "陈宇" },
+      ],
+    ),
+    commentClient([note], []),
+  ]) {
+    await assert.rejects(
+      bugs(c, "comment", "1", { comment: "回归" }),
+      /备注未确认/,
+    );
+  }
+});
+test("time log accepts localized actor and attachment needs matching evidence", async () => {
+  const entry = await bugs(
+    commentClient([{ ...note, comment: "[zentao-cli:minutes=5] 回归" }]),
+    "log-time",
+    "1",
+    { minutes: "5", work: "回归" },
+  );
+  assert.equal(timeLog({ actions: [entry] }).totalMinutes, 5);
+  for (const files of [
+    {},
+    { 1: { title: "package.json", addedBy: "bob" } },
+    { 1: { title: "other.json" } },
+  ])
+    await assert.rejects(
+      bugs(commentClient([{ ...note, files }]), "upload", "1", {
+        comment: "回归",
+        file: "package.json",
+      }),
+      /附件未确认/,
+    );
+});
+test("create sends required type by default and respects explicit type", async () => {
+  for (const type of [undefined, "interface"]) {
+    const c = new Client("https://example.org");
+    c.api = async (path, method, data) => {
+      assert.equal(data.type, type ?? "codeerror");
+      assert.equal(data.pri, type ? 2 : 3);
+      return { id: 1 };
+    };
+    c.get = async () => ({ id: 1, title: "test" });
+    await bugs(c, "create", "", {
+      title: "test",
+      steps: "steps",
+      project: "1",
+      product: "2",
+      execution: "3",
+      module: "0",
+      severity: "2",
+      type,
+      pri: type ? "2" : undefined,
+    });
+  }
+});

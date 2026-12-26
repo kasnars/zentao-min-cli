@@ -11,11 +11,13 @@ assert(
   "provide product project execution module story",
 );
 const home = process.env.ZT_HOME || join(homedir(), ".zentao-min-cli");
-const bases = ["dev", "qa"].map(
+const transfer = process.env.ZT_TEST_TRANSFER === "1";
+const roles = transfer ? ["dev", "qa", "dev02", "qa02"] : ["dev", "qa"];
+const bases = roles.map(
   (role) => JSON.parse(readFileSync(join(home, role + ".json"), "utf8")).base,
 );
 assert(
-  bases[0] === bases[1] &&
+  bases.every((base) => base === bases[0]) &&
     ["127.0.0.1", "[::1]", "localhost"].includes(new URL(bases[0]).hostname),
 );
 function call(role, ...args) {
@@ -31,7 +33,49 @@ const dev = (...args) => call("dev", "bug", ...args);
 const qa = (...args) => call("qa", "bug", ...args);
 const developer = call("dev", "whoami").account;
 const tester = call("qa", "whoami").account;
-assert.notEqual(developer, tester);
+const secondDev = transfer && call("dev02", "whoami").account;
+const secondQA = transfer && call("qa02", "whoami").account;
+assert.equal(
+  new Set([developer, tester, ...(transfer ? [secondDev, secondQA] : [])]).size,
+  roles.length,
+);
+function handover(role, nextRole, id, account, status) {
+  call(
+    role,
+    "bug",
+    "assign",
+    id,
+    "--assigned-to",
+    account,
+    "--comment",
+    "模拟转派",
+  );
+  const list = call(
+    nextRole,
+    "bug",
+    "mine",
+    "--status",
+    status,
+    "--product",
+    product,
+    "--keyword",
+    title,
+  );
+  assert(list.some((b) => String(b.id) === id));
+  assert(
+    !call(
+      role,
+      "bug",
+      "mine",
+      "--status",
+      status,
+      "--product",
+      product,
+      "--keyword",
+      title,
+    ).some((b) => String(b.id) === id),
+  );
+}
 const title = "zt-test-" + randomUUID();
 const id = String(
   qa(
@@ -52,17 +96,18 @@ const id = String(
     "Test fixture",
     "--severity",
     "2",
-    "--type",
-    "codeerror",
-    "--pri",
-    "2",
   ).id,
 );
 console.log("Test bug", id);
 const dir = mkdtempSync(join(tmpdir(), "zt-test-"));
 try {
+  assert.equal(qa("get", id).type, "codeerror");
   qa("edit", id, "--title", title + "-edited");
   qa("assign", id, "--assigned-to", developer);
+  if (transfer) {
+    handover("dev", "dev02", id, secondDev, "active");
+    handover("dev02", "dev", id, developer, "active");
+  }
   const path = join(dir, "test.png");
   writeFileSync(
     path,
@@ -80,6 +125,18 @@ try {
       (b) => String(b.id) === id,
     ),
   );
+  dev("comment", id, "--comment", "回归备注");
+  assert.equal(
+    qa("comments", id).filter((a) => a.comment === "回归备注").length,
+    1,
+  );
+  const proof = join(dir, "proof.txt");
+  writeFileSync(proof, "联调证据");
+  qa("comment", id, "--comment", "附加文本", "--file", proof);
+  const file = dev("files", id).find((f) => f.title === "proof.txt");
+  const saved = dev("download", id, "--file", String(file.id));
+  assert.deepEqual(readFileSync(saved.path), readFileSync(proof));
+  dev("comment", id, "--comment", "第一行\n第二行 < 3 & 4 > 2");
   dev("confirm", id, "--comment", "fixture");
   dev("log-time", id, "--minutes", "1", "--work", "simulated");
   assert.equal(qa("time-log", id).totalMinutes, 1);
@@ -99,6 +156,10 @@ try {
         (b) => String(b.id) === id,
       ),
     );
+    if (transfer) {
+      handover("qa", "qa02", id, secondQA, "resolved");
+      handover("qa02", "qa", id, tester, "resolved");
+    }
     const extra = verdict === "fail" ? ["--assigned-to", developer] : [];
     assert.equal(
       qa(
@@ -113,8 +174,31 @@ try {
       extra.length ? "active" : "closed",
     );
   }
-  console.log("PASS", id);
+  assert.equal(
+    qa("activate", id, "--assigned-to", developer, "--comment", "模拟重新激活")
+      .status,
+    "active",
+  );
+  dev(
+    "resolve",
+    id,
+    "--resolution",
+    "bydesign",
+    "--assigned-to",
+    tester,
+    "--resolved-build",
+    "trunk",
+    "--comment",
+    "模拟设计如此",
+  );
+  assert.equal(qa("close", id, "--comment", "模拟关闭").status, "closed");
 } finally {
   rmSync(dir, { recursive: true, force: true });
   qa("delete", id, "--confirm", id);
+  assert(
+    !qa("list", "--product", product, "--keyword", title).some(
+      (b) => String(b.id) === id,
+    ),
+  );
 }
+console.log("PASS", id);
