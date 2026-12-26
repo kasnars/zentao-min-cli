@@ -4,6 +4,7 @@
 
 **让 AI 编程助手在当前代码仓库里，读懂旧版禅道的 Bug，跟进修复和复测。**
 
+[![License: MIT](https://img.shields.io/badge/License-MIT-2563eb)](LICENSE)
 ![Node.js](https://img.shields.io/badge/Node.js-22%2B-43853d)
 ![TypeScript](https://img.shields.io/badge/TypeScript-3178c6?logo=typescript&logoColor=white)
 ![ZenTao](https://img.shields.io/badge/ZenTao%20Open-tested%20on%2021.7.9-087f8c)
@@ -12,6 +13,12 @@
 [快速开始](#快速开始) · [给 AI 使用](#给-ai-使用) · [开发与复测](#开发与复测) · [命令速查](#命令速查) · [常见问题](#常见问题)
 
 </div>
+
+> [!NOTE]
+> **非官方社区项目 · Unofficial**
+> 本工具由社区独立维护，与禅道官方无隶属关系，未获官方认证或背书。“禅道 / ZenTao”仅用于标明兼容对象。使用较新版本的团队，建议优先选择官方工具。
+>
+> [MIT 许可证](LICENSE) · [免责声明](DISCLAIMER.md) · [第三方声明](NOTICE.md)
 
 给 AI 一个 Bug 编号，它通常还缺几样东西：最后一次退回的原因、截图里的报错、需求的验收条件，以及这次到底该改哪个仓库。
 
@@ -22,7 +29,7 @@ zt --cwd /path/to/shop-web bug context 123
 这条命令先核对 Bug 的产品和项目，再返回详情、评论、流转记录、关联需求、工时和截图的本地路径。AI 可以在同一个工作目录里复现问题、修改代码、运行测试，并通过 `zt` 把结果写回禅道。
 
 > [!IMPORTANT]
-> **这是面向旧版禅道的非官方精简 CLI。** 目前在 Docker 中实测的是**禅道开源版 21.7.9**。其他旧版本、商业版和定制部署尚未逐一验证。使用较新版本的团队，建议优先选用禅道官方工具。本项目聚焦开发和测试的 Bug 流程，不追求覆盖全部管理模块。
+> **兼容范围**　 目前在 Docker 中实测的是**禅道开源版 21.7.9**。其他旧版本、商业版和定制部署尚未逐一验证。本项目聚焦开发和测试的 Bug 流程，不追求覆盖全部管理模块。
 
 ## 快速开始
 
@@ -242,3 +249,9 @@ npm run test:docker -- 1 2 3 4 5
 该测试会创建、编辑、上传附件、流转并尝试删除测试 Bug，可能保留审计记录。请使用隔离的测试实例。
 
 欢迎通过 [Issues](https://github.com/kasnars/zentao-min-cli/issues) 反馈其他旧版本的兼容情况。请提供禅道版本与发行版、Node.js 版本、脱敏后的命令、预期行为和实际结果。请移除 Token、Cookie、内网地址和业务截图中的敏感内容。
+
+## 许可与使用边界
+
+本项目免费提供，采用 [MIT 许可证](LICENSE)，允许商业使用、修改和分发。分发本软件的副本或实质性部分时，请保留版权声明和许可声明。
+
+使用前请阅读[免责声明](DISCLAIMER.md)与[第三方声明](NOTICE.md)。向 AI 提供 Bug 详情、评论和截图前，请确认你有权将这些数据交给所选服务处理。
