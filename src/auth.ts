@@ -45,6 +45,14 @@ export async function auth(command: string, o: Record<string, string>) {
     if ((e as NodeJS.ErrnoException).code !== "ENOENT")
       throw Error("无法加载账号配置");
   }
+  if (command === "discover" && !saved?.token && o.url) {
+    check(
+      !saved?.base || saved.base === address(o.url, true),
+      "当前配置属于另一站点，请选择其他 profile",
+    );
+    await auth("login", { ...o, mode: "browser" });
+    return auth("whoami", o);
+  }
   if (command === "logout") {
     if (saved) {
       const temp = file + "." + randomUUID();
@@ -117,7 +125,7 @@ export async function auth(command: string, o: Record<string, string>) {
   return new Client(
     address(saved.base, saved.http === true),
     session(saved.token),
-    () => renewProfile(file, saved),
+    command === "doctor" ? undefined : () => renewProfile(file, saved),
   );
 }
 

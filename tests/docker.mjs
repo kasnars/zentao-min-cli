@@ -25,7 +25,11 @@ function call(role, ...args) {
     execFileSync(
       process.execPath,
       ["dist/index.js", "--profile", role, ...args],
-      { encoding: "utf8", maxBuffer: 32 * 1024 * 1024 },
+      {
+        stdio: ["ignore", "pipe", "pipe"],
+        encoding: "utf8",
+        maxBuffer: 32 * 1024 * 1024,
+      },
     ),
   );
 }
@@ -77,33 +81,58 @@ function handover(role, nextRole, id, account, status) {
   );
 }
 const title = "zt-test-" + randomUUID();
-const id = String(
-  qa(
-    "create",
-    "--title",
-    title,
-    "--product",
-    product,
-    "--project",
-    project,
-    "--execution",
-    execution,
-    "--module",
-    moduleId,
-    "--story",
-    story,
-    "--steps",
-    "Test fixture",
-    "--severity",
-    "2",
-  ).id,
-);
+const createArgs = [
+  "create",
+  "--title",
+  title,
+  "--product",
+  product,
+  "--project",
+  project,
+  "--execution",
+  execution,
+  "--module",
+  moduleId,
+  "--story",
+  story,
+  "--steps",
+  "Test fixture",
+  "--severity",
+  "2",
+  "--request-id",
+  title,
+];
+const id = String(qa(...createArgs).id);
 console.log("Test bug", id);
 const dir = mkdtempSync(join(tmpdir(), "zt-test-"));
 try {
-  assert.equal(qa("get", id).type, "codeerror");
+  const original = qa("get", id);
+  assert.equal(original.type, "codeerror");
+  assert.equal(qa(...createArgs).replayed, true);
+  const candidates = qa("duplicates", "--product", product, "--title", title);
+  assert(candidates.matches.some((x) => String(x.id) === id && x.exact));
+  assert.throws(() => qa(...createArgs.slice(0, -2)), /DUPLICATE_REVIEW/);
   qa("edit", id, "--title", title + "-edited");
-  qa("assign", id, "--assigned-to", developer);
+  assert.throws(
+    () =>
+      qa(
+        "assign",
+        id,
+        "--assigned-to",
+        developer,
+        "--expect-version",
+        original.revision,
+      ),
+    /BUG_STATE_CHANGED/,
+  );
+  qa(
+    "assign",
+    id,
+    "--assigned-to",
+    developer,
+    "--expect-version",
+    qa("summary", id).revision,
+  );
   if (transfer) {
     handover("dev", "dev02", id, secondDev, "active");
     handover("dev02", "dev", id, developer, "active");
@@ -125,7 +154,16 @@ try {
       (b) => String(b.id) === id,
     ),
   );
-  dev("comment", id, "--comment", "回归备注");
+  const note = [
+    "comment",
+    id,
+    "--comment",
+    "回归备注",
+    "--request-id",
+    title + "-note",
+  ];
+  dev(...note);
+  assert.equal(dev(...note).replayed, true);
   assert.equal(
     qa("comments", id).filter((a) => a.comment === "回归备注").length,
     1,

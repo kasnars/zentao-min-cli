@@ -1,4 +1,4 @@
 interface:
   display_name: "禅道 Mini 测试"
-  short_description: "提交禅道缺陷与截图，按需求独立复测，通过关闭或重新激活"
+  short_description: "查重新旧 Bug，提交缺陷与截图，独立复测后关闭或退回"
   default_prompt: "用 $zentao-min-qa 查看分配给我的待复测 Bug，整理验收条件和证据。"

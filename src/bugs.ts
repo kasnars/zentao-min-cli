@@ -1,3 +1,5 @@
+import { revision } from "./guard.js";
+import { list, summary } from "./search.js";
 import { Client, Row, check, numberId } from "./client.js";
 import {
   comment,
@@ -9,71 +11,16 @@ import {
 } from "./files.js";
 type Options = Record<string, string>;
 const account = (field: any) => field?.account ?? field;
-export async function list(c: Client, o: Options, mine: boolean) {
-  check(!mine || !o["assigned-to"], "mine 使用当前账号");
-  const who =
-    mine || o["assigned-to"] === "me"
-      ? (await c.me()).account
-      : o["assigned-to"];
-  const status = o.status || (mine ? "active" : "all");
-  check(["active", "resolved", "closed", "all"].includes(status), "无效状态");
-  const products = o.product
-    ? [{ id: numberId(o.product) }]
-    : await c.pages("products", "products");
-  const result = [];
-  for (const product of products) {
-    const rows = await c.pages(
-      "products/" + numberId(product.id) + "/bugs",
-      "bugs",
-      { status: "all" },
+function sameField(b: Row, key: string, value: any) {
+  const actual = b[key];
+  if (key === "openedBuild" && Array.isArray(actual))
+    return (
+      actual
+        .map((v) => String(v.id ?? v))
+        .sort()
+        .join() === [...value].sort().join()
     );
-    for (let b of rows) {
-      if (
-        (status !== "all" && b.status !== status) ||
-        (who && account(b.assignedTo) !== who)
-      )
-        continue;
-      if (o.keyword && !b.title.toLowerCase().includes(o.keyword.toLowerCase()))
-        continue;
-      const keys = [
-        "severity",
-        "pri",
-        "type",
-        "story",
-        "project",
-        "execution",
-        "module",
-      ].filter((k) => o[k]);
-      if (keys.some((k) => b[k] === undefined)) b = await c.get(numberId(b.id));
-      if (keys.some((k) => String(b[k]) !== o[k])) continue;
-      const {
-        id,
-        title,
-        severity,
-        pri,
-        type,
-        project,
-        story,
-        execution,
-        module,
-      } = b;
-      result.push({
-        id,
-        title,
-        status: b.status,
-        product: product.id,
-        severity,
-        pri,
-        type,
-        project,
-        story,
-        execution,
-        module,
-        assignedTo: account(b.assignedTo),
-      });
-    }
-  }
-  return result;
+  return String(actual?.id ?? actual) === String(value);
 }
 function fields(o: Options) {
   const data: Row = {};
@@ -130,12 +77,41 @@ export async function bugs(c: Client, op: string, arg: string, o: Options) {
       bug.title === data.title && (!data.story || +bug.story === data.story),
       "新建 Bug #" + bug.id + " 回读不一致",
     );
-    return bug;
+    for (const key of [
+      "product",
+      "project",
+      "module",
+      "execution",
+      "story",
+      "severity",
+      "pri",
+      "type",
+      "openedBuild",
+    ]) {
+      const expected = (
+        {
+          product,
+          pri: 3,
+          type: "codeerror",
+          openedBuild: ["trunk"],
+          ...data,
+        } as Row
+      )[key];
+      if (expected !== undefined)
+        check(
+          sameField(bug, key, expected),
+          "新建 Bug #" + bug.id + " 回读不一致 " + key,
+        );
+    }
+    return { ...bug, revision: revision(bug) };
   }
   const id = numberId(arg);
   const bug = await c.get(id);
+  bug.revision = revision(bug);
   const path = "bugs/" + id;
   switch (op) {
+    case "summary":
+      return { ...(await summary(c, bug)), attachments: files(bug) };
     case "get":
       return bug;
     case "context":
@@ -175,12 +151,21 @@ export async function bugs(c: Client, op: string, arg: string, o: Options) {
           ) === String(value),
           "回读字段不匹配 " + key + "，请检查 #" + id,
         );
-      return updated;
+      return { ...updated, revision: revision(updated) };
     }
     case "delete":
       check(o.confirm === String(id), "删除需要 --confirm 再次指定对应 ID");
       await c.api(path, "DELETE");
-      return { id, deleteRequested: true };
+      const remaining = await c.pages(
+        "products/" + numberId(bug.product) + "/bugs",
+        "bugs",
+        { status: "all" },
+      );
+      check(
+        !remaining.some((x) => +x.id === id),
+        "删除后列表仍有该 Bug，请核对",
+      );
+      return { id, deleteRequested: true, absentFromList: true };
   }
   const assignedTo = o["assigned-to"];
   const body: Row = { comment: o.comment, assignedTo };
@@ -211,12 +196,30 @@ export async function bugs(c: Client, op: string, arg: string, o: Options) {
     check(assignedTo && o["resolved-build"], "请指定接收账号和解决版本");
     body.resolution = o.resolution || "fixed";
     body.resolvedBuild = o["resolved-build"];
-    if (o.duplicate) body.duplicateBug = numberId(o.duplicate);
+    if (body.resolution === "duplicate" || o.duplicate) {
+      check(
+        body.resolution === "duplicate" && o.duplicate,
+        "重复方案需同时指定 --resolution duplicate --duplicate ID",
+      );
+      const original = await c.get(numberId(o.duplicate));
+      check(
+        +original.id !== id && +original.product === +bug.product,
+        "重复目标必须为同产品其他 Bug",
+      );
+      body.duplicateBug = numberId(o.duplicate);
+    }
   }
   if (action === "close") check(bug.status === "resolved", "仅关闭已解决项");
   if (action === "activate") {
     check(bug.status !== "active", "已经激活");
-    body.openedBuild = (o["opened-build"] || "trunk").split(",");
+    const build =
+      o["opened-build"] ||
+      bug.resolvedBuild?.id ||
+      (Array.isArray(bug.openedBuild)
+        ? bug.openedBuild.map((v: Row) => v.id).join(",")
+        : "");
+    check(build, "需要指定激活版本 --opened-build");
+    body.openedBuild = String(build).split(",");
   }
   await c.api(
     path + "/" + (action === "activate" ? "active" : action),
@@ -230,5 +233,44 @@ export async function bugs(c: Client, op: string, arg: string, o: Options) {
       (action !== "confirm" || +updated.confirmed === 1),
     "状态或指派回读不一致，请核对历史",
   );
-  return updated;
+  if (action === "resolve")
+    check(
+      updated.resolution === body.resolution &&
+        sameField(updated, "resolvedBuild", body.resolvedBuild) &&
+        (!body.duplicateBug || +updated.duplicateBug === body.duplicateBug),
+      "解决方案或版本回读不符，请核对历史",
+    );
+  if (action === "activate")
+    check(
+      sameField(updated, "openedBuild", body.openedBuild),
+      "激活版本回读不符，请核对历史",
+    );
+  const oldIds = new Set(history(bug).map((a) => String(a.id)));
+  const actionName: Record<string, string> = {
+    close: "closed",
+    activate: "activated",
+    resolve: "resolved",
+    assign: "assigned",
+    confirm: "bugconfirmed",
+  };
+  const recorded = history(updated).filter(
+    (a) => !oldIds.has(String(a.id)) && a.action === actionName[action],
+  );
+  check(recorded.length === 1, "流转记录未确认，请核对历史");
+  if (action === "resolve" || action === "close") {
+    const actor = account(
+      updated[action === "resolve" ? "resolvedBy" : "closedBy"],
+    );
+    check(
+      actor === (await c.me()).account,
+      "解决人或关闭人回读不符，请核对历史",
+    );
+  }
+  if (o.comment) {
+    check(
+      recorded.some((a) => a.comment?.trim() === o.comment.trim()),
+      "流转已执行，备注未确认，请核对历史",
+    );
+  }
+  return { ...updated, revision: revision(updated) };
 }

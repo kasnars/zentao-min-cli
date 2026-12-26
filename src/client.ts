@@ -1,3 +1,4 @@
+import { siteFetch, issue, route } from "./network.js";
 export type Row = Record<string, any>;
 export function check(ok: unknown, message: string): asserts ok {
   if (!ok) throw Error(message);
@@ -34,6 +35,7 @@ export function session(value: string) {
   return token;
 }
 export class Client {
+  beforeWrite?: () => Promise<void>;
   scope?: { product: string; project: string };
   constructor(
     readonly base: string,
@@ -46,6 +48,7 @@ export class Client {
     body?: BodyInit,
     bug?: number | "create",
   ): Promise<Response> {
+    if (method !== "GET" && this.beforeWrite) await this.beforeWrite();
     const headers: Record<string, string> = {};
     if (bug) {
       headers.Cookie = "zentaosid=" + this.token;
@@ -59,12 +62,14 @@ export class Client {
       if (this.token) headers.Token = this.token;
       if (body) headers["Content-Type"] = "application/json";
     }
-    const res = await fetch(this.base + path, {
+    const res = await siteFetch(this.base + path, {
       method,
       headers,
       body,
       redirect: "error",
-      signal: AbortSignal.timeout(30000),
+    }).catch((e) => {
+      const problem = issue(e, !!route(new URL(this.base)).proxy);
+      throw Error(problem.code + "：" + problem.fix);
     });
     // Retry only the rejected request, never replay preceding writes.
     if (res.status === 401 && this.renew) {
@@ -177,4 +182,14 @@ export class Client {
     }
     throw Error("分页超过限制，请缩小查询范围");
   }
+}
+export async function projectLink(c: Client, product: string, project: string) {
+  const rows = await c.pages(
+    "products/" + numberId(product) + "/projects",
+    "projects",
+  );
+  check(
+    rows.some((r) => +r.id === numberId(project)),
+    "产品与项目未关联或不可见，请核对绑定",
+  );
 }

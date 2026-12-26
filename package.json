@@ -11,14 +11,17 @@
   },
   "files": [
     "dist",
+    "scripts/install-skills.mjs",
     "skills",
     "DISCLAIMER.md",
     "NOTICE.md"
   ],
   "scripts": {
     "build": "tsc",
-    "test": "npm run build && node --test tests/core.mjs",
+    "skills:install": "node scripts/install-skills.mjs",
+    "test": "npm run build && node --test tests/core.mjs tests/network.mjs",
     "prepack": "npm run build",
+    "test:agent": "npm run build && node tests/agent-flow.mjs",
     "test:docker": "npm run build && node tests/docker.mjs"
   },
   "devDependencies": {
@@ -27,7 +30,8 @@
     "typescript": "^5.9.3"
   },
   "dependencies": {
-    "playwright-core": "^1.66.1"
+    "playwright-core": "^1.66.1",
+    "undici": "^7.30.5"
   },
   "license": "MIT"
 }

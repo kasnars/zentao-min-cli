@@ -1,13 +1,29 @@
 #!/usr/bin/env node
+import { isAbsolute } from "node:path";
+import { realpathSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { agentArgs, receipt, failure } from "./agent.js";
 import { parseArgs } from "node:util";
-import { binding, defaults, setup } from "./config.js";
+import { binding, defaults, setup, workspaceSetup } from "./config.js";
 import { auth } from "./auth.js";
 import { Client, check, numberId } from "./client.js";
+import { doctor, workspaces } from "./doctor.js";
+import { aggregate, dashboard, duplicates } from "./search.js";
+import { guarded } from "./guard.js";
 import { bugs } from "./bugs.js";
 const help = `zt --cwd PATH <command>  使用指定目录绑定
+zt --agent --cwd ABSOLUTE_PATH --profile NAME <command>  JSON 输出，写入需 --expect-account、--request-id，已有单需 --expect-version
 zt init [--profile dev|qa --url URL --account ACCOUNT --product N --project N --execution N --module N]
 zt bind [--profile NAME --product N --project N --execution N --module N]
-zt config | unbind
+zt doctor [--url URL]   未登录也能匿名诊断目标站点
+zt config | unbind | dashboard [--all-workspaces]
+zt workspace list|current|doctor
+zt workspace discover [--url URL] | workspace bind --project NAME_OR_ID [--product NAME_OR_ID]
+zt bug summary ID | pending [--resolution fixed --build ID --resolved-by USER]
+zt bug duplicates --title TEXT [--product N --module N --story N]
+筛选 --reactivated --overdue --unconfirmed --unassigned --updated-since 7d --sort pri|severity|updated|id --limit N
+跨目录 zt bug mine --all-workspaces
+写入 --request-id KEY，已有单 --expect-version REV --expect-status STATUS --expect-assigned-to USER，确认独立新单 --allow-duplicate
 zt login [--url URL --account ACCOUNT --allow-http yes] [--mode password|token|cookie|browser] [--profile dev|qa]
 zt whoami | logout
 zt product list | project list | execution list --project N | module list --product N | build list --project N | user list
@@ -23,14 +39,23 @@ zt bug assign|confirm|activate ID [--assigned-to USER --comment TEXT]
 zt bug resolve ID --assigned-to QA --resolved-build BUILD --comment TEXT
 zt bug verify ID --result pass|fail --comment TEXT [--assigned-to DEV]
 zt bug close ID --comment TEXT | bug delete ID --confirm ID`;
-async function main() {
-  const args = process.argv.slice(2);
+async function main(args: string[], agent: boolean) {
   if (!args.length || args.includes("--help")) {
+    if (agent) return { help };
     console.log(help);
     return;
   }
+  const flags = [
+    "agent",
+    "all-workspaces",
+    "reactivated",
+    "overdue",
+    "unconfirmed",
+    "unassigned",
+    "allow-duplicate",
+  ];
   const names =
-    "cwd allow-http url account profile mode product project execution module status assigned-to keyword severity pri type story branch opened-build title steps keywords os browser deadline comment file minutes work result resolution resolved-build duplicate confirm".split(
+    "agent expect-account all-workspaces reactivated overdue unconfirmed unassigned allow-duplicate updated-since sort limit request-id expect-version expect-status expect-assigned-to resolved-by build cwd allow-http url account profile mode product project execution module status assigned-to keyword severity pri type story branch opened-build title steps keywords os browser deadline comment file minutes work result resolution resolved-build duplicate confirm".split(
       " ",
     );
   const {
@@ -40,11 +65,31 @@ async function main() {
     args,
     allowPositionals: true,
     options: Object.fromEntries(
-      names.map((k) => [k, { type: "string" as const }]),
+      names.map((k) => [
+        k,
+        {
+          type: flags.includes(k) ? ("boolean" as const) : ("string" as const),
+        },
+      ]),
     ),
   });
+  if (agent) {
+    const seen = new Set<string>();
+    for (const flag of args.filter((a) => a.startsWith("--"))) {
+      const key = flag.split("=")[0];
+      check(!seen.has(key), "INVALID_ARGUMENT：参数重复 " + key);
+      seen.add(key);
+    }
+  }
   const o = values as Record<string, string>;
+  for (const k of flags) if (o[k]) o[k] = "yes";
+  delete o.agent;
   const cwd = o.cwd;
+  if (agent)
+    check(
+      cwd && isAbsolute(cwd) && o.profile,
+      "INVALID_ARGUMENT：Agent 需要 --cwd 和 --profile",
+    );
   if (cwd !== undefined) {
     check(cwd.trim(), "请指定项目目录");
     process.chdir(cwd);
@@ -52,10 +97,13 @@ async function main() {
   }
   check(!more.length && cmd, "命令参数错误");
   const count =
-    (cmd === "bug" && !["create", "list", "mine"].includes(op)) ||
+    (cmd === "bug" &&
+      !["create", "list", "mine", "pending", "duplicates"].includes(op)) ||
     (cmd === "story" && op === "get")
       ? 3
       : [
+            "doctor",
+            "dashboard",
             "init",
             "bind",
             "config",
@@ -71,15 +119,19 @@ async function main() {
     "命令参数数量不匹配，请查看 --help",
   );
   check(
-    ["login", "init"].includes(cmd) ||
+    (cmd === "workspace" && op === "discover") ||
+      cmd === "doctor" ||
+      (cmd === "workspace" && op === "doctor") ||
+      ["login", "init"].includes(cmd) ||
       !["url", "mode", "account"].some((k) => k in o),
     "登录配置只能在 login 指定",
   );
   const fields =
     "title project execution module story pri severity type steps keywords os browser deadline opened-build";
   const filters =
-    "product project execution module story status assigned-to keyword severity pri type";
+    "product project execution module story status assigned-to keyword severity pri type reactivated overdue unconfirmed unassigned updated-since sort limit resolution resolved-by build";
   const allowed: Record<string, string> = {
+    doctor: "url",
     login: "url mode account allow-http",
     init: "url mode account allow-http product project execution module",
     bind: "product project execution module",
@@ -93,8 +145,19 @@ async function main() {
             : ["execution", "build"].includes(cmd)
               ? "project"
               : "",
-    mine: filters,
-    create: fields + " product branch",
+    workspace:
+      op === "doctor"
+        ? "url"
+        : op === "discover"
+          ? "url allow-http"
+          : op === "bind"
+            ? "product project"
+            : "",
+    dashboard: "all-workspaces",
+    pending: filters.replace(" status ", " "),
+    duplicates: "product project title module story steps opened-build",
+    mine: filters + " all-workspaces",
+    create: fields + " product branch allow-duplicate",
     edit: fields,
     upload: "file comment",
     download: "file",
@@ -109,21 +172,73 @@ async function main() {
     delete: "confirm",
   };
   const key = cmd === "bug" || op === "list" ? op : cmd;
+  const write =
+    cmd === "bug" &&
+    [
+      "create",
+      "edit",
+      "assign",
+      "resolve",
+      "confirm",
+      "close",
+      "activate",
+      "upload",
+      "comment",
+      "log-time",
+      "verify",
+      "delete",
+    ].includes(op);
   const valid = new Set([
+    ...(write
+      ? [
+          "request-id",
+          "expect-account",
+          ...(op === "create"
+            ? []
+            : ["expect-version", "expect-status", "expect-assigned-to"]),
+        ]
+      : []),
     "profile",
     ...(Object.hasOwn(allowed, key) ? allowed[key].split(" ") : []),
   ]);
   for (const opt of Object.keys(o))
     check(valid.has(opt) && o[opt]?.trim(), "选项不适用或为空 --" + opt);
+  if (agent && write) {
+    check(
+      o["request-id"] && o["expect-account"],
+      "INVALID_ARGUMENT：写入需要 --request-id 和 --expect-account",
+    );
+    check(
+      op === "create" || o["expect-version"],
+      "INVALID_ARGUMENT：修改需要 --expect-version，请先读取 summary",
+    );
+  }
+  if (agent)
+    check(
+      !["init", "bind", "unbind", "login", "logout"].includes(cmd),
+      "INVALID_ARGUMENT：请用常规 CLI 管理登录或目录绑定",
+    );
+  if (cmd === "doctor" || (cmd === "workspace" && op === "doctor"))
+    return doctor(o);
+  if (cmd === "workspace" && op === "list") return workspaces();
   const b = await binding();
+  if (cmd === "workspace") {
+    if (op === "discover" || op === "bind") return workspaceSetup(op, o, b);
+    check(op === "current", "未知工作区命令");
+    return b || { bound: false };
+  }
   if (["init", "bind", "config", "unbind"].includes(cmd))
     return setup(cmd, o, b);
-  if (cwd && ["bug", "story"].includes(cmd))
+  if (cwd && (["bug", "story"].includes(cmd) || (agent && cmd === "dashboard")))
     check(b, "指定目录尚未绑定，请先 zt bind");
   if (b && !o.profile && !process.env.ZT_PROFILE) o.profile = b.profile;
   const c = await auth(cmd, o);
   if (!(c instanceof Client)) return c;
   if (cmd === "whoami") return c.me();
+  if (o["all-workspaces"]) {
+    check(!b || b.base === c.base, "绑定站点不同");
+    return cmd === "dashboard" ? dashboard(c, o) : aggregate(c, o);
+  }
   if (b) {
     check(
       c.base === b.base,
@@ -139,7 +254,20 @@ async function main() {
     }
     defaults(b, cmd, op, o);
   }
-  if (cmd === "bug") return bugs(c, op, arg, o);
+  if (cmd === "dashboard") {
+    if (b) c.scope = b;
+    return dashboard(c, b ? { product: b.product, project: b.project } : {});
+  }
+  if (cmd === "bug") {
+    if (op === "duplicates") return duplicates(c, o);
+    if (op === "pending")
+      return bugs(c, "mine", arg, { ...o, status: "resolved" });
+    if (write) {
+      const result = await guarded(c, op, arg, o, () => bugs(c, op, arg, o));
+      return agent ? receipt(op, arg, o["request-id"], result) : result;
+    }
+    return bugs(c, op, arg, o);
+  }
   if (cmd === "story" && op === "get") return c.api("stories/" + numberId(arg));
   check(op === "list", "请运行 zt --help");
   if (cmd === "module") return c.modules(numberId(o.product));
@@ -169,16 +297,36 @@ async function main() {
     status,
   }));
 }
-main()
-  .then((out) => {
-    if (out !== undefined) console.log(JSON.stringify(out));
-  })
-  .catch((e) => {
-    console.error(
-      JSON.stringify({
-        error: e instanceof TypeError ? "网络错误或参数无效" : e.message,
-        hint: "写操作异常时先回读，避免重复提交",
-      }),
-    );
+async function execute(args: string[], role?: string) {
+  const agent = !!role || args.includes("--agent");
+  try {
+    const result = await main(role ? agentArgs(role, args) : args, agent);
+    if (result !== undefined) {
+      if (agent && result?.ok === false)
+        console.log(
+          JSON.stringify({
+            ok: false,
+            code: "DIAGNOSTIC_FAILED",
+            data: result,
+          }),
+        );
+      else
+        console.log(
+          JSON.stringify(agent ? { ok: true, data: result } : result),
+        );
+    }
+  } catch (e) {
+    const detail = failure(e);
+    if (agent) console.log(JSON.stringify({ ok: false, ...detail }));
+    else console.error(JSON.stringify(detail));
     process.exitCode = 1;
-  });
+  }
+}
+export async function runSkill(role: "dev" | "qa", args: string[]) {
+  await execute(args, role);
+}
+if (
+  process.argv[1] &&
+  realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)
+)
+  await execute(process.argv.slice(2));

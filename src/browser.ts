@@ -1,16 +1,20 @@
+import { availableBrowsers } from "./platform.js";
+import { browserRoute, timeoutMs } from "./network.js";
 import { Client, check, session } from "./client.js";
 import { setTimeout as sleep } from "node:timers/promises";
 export async function browserLogin(base: string) {
   const { chromium } = await import("playwright-core");
-  const executablePath = process.env.ZT_BROWSER_PATH;
+  const network = browserRoute(base);
+  const timeout = timeoutMs();
   let browser;
-  for (const channel of executablePath
-    ? [undefined]
-    : ["chrome", "msedge", undefined]) {
+  for (const executablePath of await availableBrowsers(
+    chromium.executablePath(),
+  )) {
     try {
       browser = await chromium.launch({
+        ...network,
         headless: false,
-        channel,
+
         executablePath,
         chromiumSandbox: true,
       });
@@ -30,7 +34,7 @@ export async function browserLogin(base: string) {
     try {
       await page.goto(target + "?m=user&f=login", {
         waitUntil: "commit",
-        timeout: 30000,
+        timeout,
       });
     } catch {
       throw Error("无法打开禅道，请检查内网连接、证书和站点地址");
@@ -53,7 +57,8 @@ export async function browserLogin(base: string) {
       try {
         await new Client(base, token).me();
         return token;
-      } catch {
+      } catch (e) {
+        if (e instanceof Error && /^[A-Z_]+：/.test(e.message)) throw e;
         /* guest session or SSO still in progress */
       }
     }
