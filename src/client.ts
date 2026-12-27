@@ -46,7 +46,7 @@ export class Client {
     path: string,
     method = "GET",
     body?: BodyInit,
-    bug?: number | "create",
+    bug?: number | "create" | "my",
   ): Promise<Response> {
     if (method !== "GET" && this.beforeWrite) await this.beforeWrite();
     const headers: Record<string, string> = {};
@@ -54,9 +54,11 @@ export class Client {
       headers.Cookie = "zentaosid=" + this.token;
       headers.Referer =
         this.base +
-        (bug === "create"
-          ? "/index.php?m=bug&f=create"
-          : "/index.php?m=bug&f=view&bugID=" + bug);
+        (bug === "my"
+          ? "/my.html"
+          : bug === "create"
+            ? "/index.php?m=bug&f=create"
+            : "/index.php?m=bug&f=view&bugID=" + bug);
       headers["X-Requested-With"] = "XMLHttpRequest";
     } else {
       if (this.token) headers.Token = this.token;
@@ -108,7 +110,7 @@ export class Client {
   }
   async modules(id: number) {
     check(
-      (await this.pages("products", "products")).some((p) => +p.id === id),
+      (await visibleProducts(this)).some((p) => +p.id === id),
       "无权访问该产品",
     );
     const res = await this.request(
@@ -148,7 +150,8 @@ export class Client {
       id: profile.id,
     };
   }
-  async get(id: number) {
+  async get(value: number | string) {
+    const id = numberId(value);
     const bug = await this.api("bugs/" + id);
     check(Number(bug.id) === id && bug.status, "无权访问或 Bug 不存在");
     if (this.scope)
@@ -183,6 +186,33 @@ export class Client {
     throw Error("分页超过限制，请缩小查询范围");
   }
 }
+// ZenTao 21 may omit shadow products from /products. Project bugs
+// expose their IDs, but use different status and assignee representations.
+// Use them only for discovery, then read bugs via the normal product API.
+export async function visibleProducts(c: Client, projects?: Row[]) {
+  const products = [...(await c.pages("products", "products"))];
+  const seen = new Set(products.map((p) => numberId(p.id)));
+  for (const project of projects ?? (await c.pages("projects", "projects"))) {
+    if (String(project.hasProduct) !== "0") continue;
+    const bugs = await c.pages(
+      "projects/" + numberId(project.id) + "/bugs",
+      "bugs",
+      { status: "all" },
+    );
+    for (const bug of bugs) {
+      if (!bug.product || bug.product === "0") continue;
+      const id = numberId(bug.product);
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const product = await c.api("products/" + id);
+      check(+product.id === id, "产品详情与项目 Bug 的产品编号不一致");
+      if (+product.shadow === 1 && +product.deleted !== 1)
+        products.push(product);
+    }
+  }
+  return products;
+}
+
 export async function projectLink(c: Client, product: string, project: string) {
   const rows = await c.pages(
     "products/" + numberId(product) + "/projects",

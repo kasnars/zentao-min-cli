@@ -5,6 +5,10 @@ description: 诊断禅道内网、VPN、代理和证书连接问题。列出禅�
 
 # 禅道测试
 
+## 我的地盘
+
+用户查询「我的地盘」或跨所有项目的个人待处理时，运行 `node "$entry" "$repo" my`，只看指派给我的 Bug 用 `node "$entry" "$repo" my bug`。不需要目录绑定，跳过项目发现。按 counts 和 items 报告，按 status 区分激活和待复测。单类还可选 task、story、requirement、epic、testcase、testtask。
+
 ## 直接调用
 
 单次启动一个进程。把 `$entry` 替换为本 SKILL.md 同目录下 zt.mjs 的绝对路径，`$repo` 为目标业务仓库绝对路径。每次传完整路径，优先用参数数组。无需 cd、全局 zt、shell 函数或持久环境。默认使用 `qa` 配置。用户明确选择其他配置时每次追加 `--profile 配置名`。配置名与登录账号可能不同。
@@ -34,6 +38,14 @@ node "$entry" "$repo" workspace discover --url "$site"
 node "$entry" "$repo" workspace bind --project "$projectName"
 node "$entry" "$repo" workspace bind --project "$projectId" --product "$productId"
 node "$entry" "$repo" bug list
+```
+
+## 编辑本人最后一条评论
+
+先读 bug comments 和 summary。只编辑当前账号发表且禅道允许编辑的最新独立备注，按原文核对评论编号。只加图片时传 --file，追加文字加 --append，替换文字会把原图留在末尾。用 {{image}} 标记新图位置。可先用 --dry-run 只读预览。正式提交沿用账号、版本、请求编号保护，完成后回读原评论。若失败，先查历史，勿改成新增评论。
+
+```sh
+node "$entry" "$repo" bug edit-comment "$id" --comment-id "$actionId" --append --comment "$text" --file "$image" --expect-account "$me" --expect-version "$rev" --request-id "$rid"
 ```
 
 ## 操作规则

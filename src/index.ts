@@ -10,12 +10,14 @@ import { Client, check, numberId } from "./client.js";
 import { doctor, workspaces } from "./doctor.js";
 import { aggregate, dashboard, duplicates } from "./search.js";
 import { guarded } from "./guard.js";
+import { myWork } from "./my.js";
 import { bugs } from "./bugs.js";
 const help = `zt --cwd PATH <command>  使用指定目录绑定
 zt --agent --cwd ABSOLUTE_PATH --profile NAME <command>  JSON 输出，写入需 --expect-account、--request-id，已有单需 --expect-version
 zt init [--profile dev|qa --url URL --account ACCOUNT --product N --project N --execution N --module N]
 zt bind [--profile NAME --product N --project N --execution N --module N]
 zt doctor [--url URL]   未登录也能匿名诊断目标站点
+zt my [task|story|requirement|epic|bug|testcase|testtask] --profile dev  我的地盘，跨项目待处理
 zt config | unbind | dashboard [--all-workspaces]
 zt workspace list|current|doctor
 zt workspace discover [--url URL] | workspace bind --project NAME_OR_ID [--product NAME_OR_ID]
@@ -33,6 +35,7 @@ zt bug get|context|history|comments|files|time-log ID
 zt bug create --product N --project N --execution N --module N --title TEXT --steps TEXT --severity N [--pri N --story N --type codeerror --opened-build trunk]
 zt bug edit ID --title TEXT [--steps TEXT --severity N --pri N]
 zt bug comment ID --comment TEXT [--file PATH]
+zt bug edit-comment ID --comment-id N [--comment "上文 {{image}} 下文"] [--file IMAGE] [--append | --replace-images | --remove-image FILE_ID] [--dry-run]  仅本人最后一条可编辑备注
 zt bug upload ID --file PATH --comment TEXT | bug download ID --file FILE_ID
 zt bug log-time ID --minutes N --work TEXT
 zt bug assign|confirm|activate ID [--assigned-to USER --comment TEXT]
@@ -47,6 +50,9 @@ async function main(args: string[], agent: boolean) {
   }
   const flags = [
     "agent",
+    "append",
+    "replace-images",
+    "dry-run",
     "all-workspaces",
     "reactivated",
     "overdue",
@@ -55,7 +61,7 @@ async function main(args: string[], agent: boolean) {
     "allow-duplicate",
   ];
   const names =
-    "agent expect-account all-workspaces reactivated overdue unconfirmed unassigned allow-duplicate updated-since sort limit request-id expect-version expect-status expect-assigned-to resolved-by build cwd allow-http url account profile mode product project execution module status assigned-to keyword severity pri type story branch opened-build title steps keywords os browser deadline comment file minutes work result resolution resolved-build duplicate confirm".split(
+    "agent append replace-images dry-run comment-id remove-image expect-account all-workspaces reactivated overdue unconfirmed unassigned allow-duplicate updated-since sort limit request-id expect-version expect-status expect-assigned-to resolved-by build cwd allow-http url account profile mode product project execution module status assigned-to keyword severity pri type story branch opened-build title steps keywords os browser deadline comment file minutes work result resolution resolved-build duplicate confirm".split(
       " ",
     );
   const {
@@ -97,23 +103,29 @@ async function main(args: string[], agent: boolean) {
   }
   check(!more.length && cmd, "命令参数错误");
   const count =
-    (cmd === "bug" &&
-      !["create", "list", "mine", "pending", "duplicates"].includes(op)) ||
-    (cmd === "story" && op === "get")
-      ? 3
-      : [
-            "doctor",
-            "dashboard",
-            "init",
-            "bind",
-            "config",
-            "unbind",
-            "login",
-            "logout",
-            "whoami",
-          ].includes(cmd)
-        ? 1
-        : 2;
+    cmd === "my"
+      ? op
+        ? 2
+        : 1
+      : (cmd === "bug" &&
+            !["create", "list", "mine", "pending", "duplicates"].includes(
+              op,
+            )) ||
+          (cmd === "story" && op === "get")
+        ? 3
+        : [
+              "doctor",
+              "dashboard",
+              "init",
+              "bind",
+              "config",
+              "unbind",
+              "login",
+              "logout",
+              "whoami",
+            ].includes(cmd)
+          ? 1
+          : 2;
   check(
     [cmd, op, arg].filter(Boolean).length === count,
     "命令参数数量不匹配，请查看 --help",
@@ -162,6 +174,7 @@ async function main(args: string[], agent: boolean) {
     upload: "file comment",
     download: "file",
     comment: "file comment",
+    "edit-comment": "comment-id remove-image comment file append replace-images dry-run",
     "log-time": "minutes work",
     assign: "assigned-to comment",
     confirm: "assigned-to comment",
@@ -184,6 +197,7 @@ async function main(args: string[], agent: boolean) {
       "activate",
       "upload",
       "comment",
+      "edit-comment",
       "log-time",
       "verify",
       "delete",
@@ -203,7 +217,7 @@ async function main(args: string[], agent: boolean) {
   ]);
   for (const opt of Object.keys(o))
     check(valid.has(opt) && o[opt]?.trim(), "选项不适用或为空 --" + opt);
-  if (agent && write) {
+  if (agent && write && !o["dry-run"]) {
     check(
       o["request-id"] && o["expect-account"],
       "INVALID_ARGUMENT：写入需要 --request-id 和 --expect-account",
@@ -234,6 +248,7 @@ async function main(args: string[], agent: boolean) {
   if (b && !o.profile && !process.env.ZT_PROFILE) o.profile = b.profile;
   const c = await auth(cmd, o);
   if (!(c instanceof Client)) return c;
+  if (cmd === "my") return myWork(c, op);
   if (cmd === "whoami") return c.me();
   if (o["all-workspaces"]) {
     check(!b || b.base === c.base, "绑定站点不同");
@@ -262,6 +277,7 @@ async function main(args: string[], agent: boolean) {
     if (op === "duplicates") return duplicates(c, o);
     if (op === "pending")
       return bugs(c, "mine", arg, { ...o, status: "resolved" });
+    if (op === "edit-comment" && o["dry-run"]) return bugs(c, op, arg, o);
     if (write) {
       const result = await guarded(c, op, arg, o, () => bugs(c, op, arg, o));
       return agent ? receipt(op, arg, o["request-id"], result) : result;

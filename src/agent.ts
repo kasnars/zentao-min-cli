@@ -31,7 +31,7 @@ export function receipt(
   requestId: string,
   result: Row,
 ) {
-  const action = ["comment", "upload", "log-time"].includes(op);
+  const action = ["comment", "edit-comment", "upload", "log-time"].includes(op);
   return {
     op,
     requestId,

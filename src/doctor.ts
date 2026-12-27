@@ -1,6 +1,6 @@
 import { connectivity } from "./connectivity.js";
 import { availableBrowsers } from "./platform.js";
-import { projectLink } from "./client.js";
+import { projectLink, visibleProducts } from "./client.js";
 import {
   realpath,
   access,
@@ -315,7 +315,7 @@ export async function doctor(o: Record<string, string>) {
       await probe(
         "product",
         async () => {
-          const p = (await api.pages("products", "products")).find(
+          const p = (await visibleProducts(api)).find(
             (p) => +p.id === +b.product,
           );
           check(p, "产品不可见");

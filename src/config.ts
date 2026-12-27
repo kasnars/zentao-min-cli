@@ -1,4 +1,4 @@
-import { projectLink } from "./client.js";
+import { projectLink, visibleProducts } from "./client.js";
 import { createHash, randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
 import { readFile, mkdir, writeFile, rename, rm } from "node:fs/promises";
@@ -88,7 +88,10 @@ export async function setup(cmd: string, o: Opt, current?: Binding) {
     path: string,
     optional = false,
   ) {
-    const rows = await (c as Client).pages(path, key + "s");
+    const rows =
+      key === "product"
+        ? await visibleProducts(c as Client)
+        : await (c as Client).pages(path, key + "s");
     if (!o[key] && process.stdin.isTTY)
       console.error(rows.map((r) => r.id + " " + r.name).join("\n"));
     const value =
@@ -178,8 +181,9 @@ function named(row: Row): Named {
   return { id: numberId(row.id), name: row.name, status: row.status };
 }
 export async function catalog(c: Client) {
-  const products = (await c.pages("products", "products")).map(named);
-  const projects = (await c.pages("projects", "projects")).map(named);
+  const rawProjects = await c.pages("projects", "projects");
+  const products = (await visibleProducts(c, rawProjects)).map(named);
+  const projects = rawProjects.map(named);
   const byId = new Map(projects.map((p) => [p.id, p]));
   const pairs: Pair[] = [];
   for (const product of products) {

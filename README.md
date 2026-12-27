@@ -284,6 +284,17 @@ $env:ZT_TIMEOUT_MS = "60000"
 - 分开检查目录绑定、账号配置、接口连通性和登录身份。匿名探测收到 401/403 只说明接口可达，登录结果看 session。继续检查产品可见性、项目关联、已选执行和模块以及构建。诊断不会验证实际写权限。
 - `zt workspace list` 查看本机绑定，`zt workspace current` 查看当前目录，`zt workspace doctor` 等同于 `zt doctor`。
 
+### 我的地盘
+
+```sh
+zt my --profile dev
+zt my bug --profile dev
+```
+
+直接读取禅道「地盘 → 待处理」中当前账号跨项目的数据，无需绑定目录。省略类别返回全部七类。可选 task（任务）、story（研发需求）、requirement（用户需求）、epic（业务需求）、bug、testcase（用例）、testtask（测试单）。输出包含账号、总数 total、各类数量 counts 和明细 items。状态沿用网页，指派给我的 Bug 可能包括待复测项。使用禅道 21.7.9 的 my-work JSON 路由和会话登录，路由不可用或分页不完整时命令报错。
+
+### 目录看板与 Bug 查询
+
 ```sh
 zt dashboard
 zt dashboard --all-workspaces
@@ -349,6 +360,23 @@ zt bug assign 123 --assigned-to dev02 --expect-status active \
 | 删除 | `zt bug delete 123 --confirm 123`，需再次指定相同编号 |
 
 更多参数见 `zt --help`。
+
+### 编辑本人最后一条评论
+
+先用 `zt --profile dev bug comments 123` 核对评论编号、作者和原文。仅当该 Bug 最新的独立备注（commented）由当前账号发表，且禅道明确允许编辑，才可修改。编号不匹配、同名无法区分、已有新评论或编辑权限变化时会停止。依赖禅道 21.7.9 的 PATH_INFO 编辑表单。
+
+以下示例均为预览，替换 Bug、评论编号及图片路径，确认后去掉 `--dry-run` 才会提交。
+
+```sh
+zt --profile dev bug edit-comment 123 --comment-id 456 --comment "更新后的内容" --dry-run
+zt --profile dev bug edit-comment 123 --comment-id 456 --file ./screen.png --dry-run
+zt --profile dev bug edit-comment 123 --comment-id 456 --append --comment "操作步骤{{image}}复测结果" --file ./screen.png --dry-run
+```
+
+- 单独使用 `--remove-image 文件ID` 移除当前评论中的指定图片引用，保留文字，不删除服务器文件。
+- 同时提供新文字和图片时，可用 `--replace-images` 替换正文中的全部旧图，不能与 `--append` 共用。仅传图片会追加到原文。指定文字默认替换原文并将已有图片放在末尾。加 `--append` 保留原排版并另起段落追加。
+- 每次可插入一张 PNG、JPEG、GIF 或 WebP，最大 32 MiB。用一次 `{{image}}` 标明插图位置，省略时放在新文字后。文字按纯文本处理。
+- 预览只读，返回 revision。正式提交可配合 `--expect-version`、`--expect-account`、`--request-id`。上传后再核对权限和版本，保存后回读原评论。若上传成功但保存中止，服务器可能保留临时图片，请先核对原评论再决定如何处理。
 
 ## 常见问题
 

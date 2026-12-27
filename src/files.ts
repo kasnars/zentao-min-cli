@@ -41,14 +41,29 @@ export async function download(c: Client, bug: Row, id: number) {
   const f = files(bug).find((f) => f.id === id);
   check(f, "附件不属于该 Bug");
   const picture = image.test(f.extension);
-  const res = await c.request(
+  let res = await c.request(
     "/index.php?m=file&f=" + (picture ? "read" : "download") + "&fileID=" + id,
     "GET",
     undefined,
     bug.id,
   );
+  // Some PATH_INFO deployments return the HTML homepage with status 200
+  // for the query route. Build the alternative locally, never follow img src.
+  if (
+    picture &&
+    res.headers.get("content-type")?.toLowerCase().includes("text/html")
+  ) {
+    await res.body?.cancel();
+    res = await c.request(
+      "/file-read-" + numberId(id) + "." + f.extension.toLowerCase(),
+      "GET",
+      undefined,
+      bug.id,
+    );
+  }
   check(
-    res.body && !res.headers.get("content-type")?.includes("text/html"),
+    res.body &&
+      !res.headers.get("content-type")?.toLowerCase().includes("text/html"),
     "附件不可读取",
   );
   const chunks: Buffer[] = [];
@@ -73,6 +88,31 @@ export async function download(c: Client, bug: Row, id: number) {
   await writeFile(path, data, { mode: 0o600, flag: "wx" });
   return { ...f, path, size };
 }
+// Detect PATH_INFO with a read. Never retry an ambiguous POST on another route.
+async function commentPath(c: Client, id: number) {
+  const query = "/index.php?m=action&f=comment&objectType=bug&objectID=" + id;
+  try {
+    const res = await c.request(
+      "/bug-view-" + id + ".json",
+      "GET",
+      undefined,
+      id,
+    );
+    const body = (await res.json()) as Row;
+    const data =
+      typeof body.data === "string" ? JSON.parse(body.data) : body.data;
+    if (body.status === "success" && Number(data?.bug?.id) === id)
+      return "/action-comment-bug-" + id + ".json";
+  } catch (err) {
+    if (
+      !(err instanceof SyntaxError) &&
+      !(err instanceof Error && /^HTTP (404|405)\b/.test(err.message))
+    )
+      throw err;
+  }
+  return query;
+}
+
 export async function comment(
   c: Client,
   bug: Row,
@@ -104,12 +144,9 @@ export async function comment(
     form.set("files[]", new Blob([new Uint8Array(bytes)]), basename(file));
   }
   const me = await c.me();
-  const res = await c.request(
-    "/index.php?m=action&f=comment&objectType=bug&objectID=" + bug.id,
-    "POST",
-    form,
-    bug.id,
-  );
+  const id = numberId(bug.id);
+  const path = await commentPath(c, id);
+  const res = await c.request(path, "POST", form, id);
   await res.body?.cancel();
   const after = history(await c.get(bug.id));
   const oldIds = new Set(before.map((a) => String(a.id)));

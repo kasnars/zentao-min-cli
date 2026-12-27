@@ -1,4 +1,4 @@
-import { Client, Row, check, numberId } from "./client.js";
+import { Client, Row, check, numberId, visibleProducts } from "./client.js";
 const account = (field: any) => field?.account ?? field;
 import { workspaces } from "./doctor.js";
 import { timeLog } from "./files.js";
@@ -274,7 +274,7 @@ export async function list(
   check(["active", "resolved", "closed", "all"].includes(status), "无效状态");
   const products = o.product
     ? [{ id: numberId(o.product) }]
-    : await c.pages("products", "products");
+    : await visibleProducts(c);
   const result = [];
   for (const product of products) {
     const rows = await c.pages(

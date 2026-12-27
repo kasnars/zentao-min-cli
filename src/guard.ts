@@ -32,7 +32,7 @@ export function revision(b: Row) {
     b.keywords,
     b.os,
     b.browser,
-    Object.values<Row>(b.actions || {}).map((a) => a.id),
+    Object.values<Row>(b.actions || {}).map((a) => [a.id, a.comment]),
   ]);
 }
 export function expectations(b: Row, o: Opt) {

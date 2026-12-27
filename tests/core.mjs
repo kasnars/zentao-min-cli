@@ -589,7 +589,7 @@ test("every Skill write example uses account, request ID and existing revision g
     const examples = md
       .split("\n")
       .filter((line) =>
-        /^node .* bug (assign|edit|comment|create|confirm|resolve|log-time|verify|upload) /.test(
+        /^node .* bug (assign|edit|edit-comment|comment|create|confirm|resolve|log-time|verify|upload) /.test(
           line,
         ),
       );
@@ -651,4 +651,449 @@ test("agent can request discovery without a binding or an existing session", asy
     "INVALID_ARGUMENT",
   );
   assert.equal(skill("qa", home, ["config"]).data.bound, false);
+});
+
+import { list, dashboard } from "../dist/search.js";
+test("discover shadow products once and use canonical product bug states", async () => {
+  const rows = [1, 2, 3].map((id) => ({
+    id,
+    product: "9",
+    project: "8",
+    assignedTo: "me",
+    status: id === 1 ? "active" : "confirmed",
+  }));
+  const data = {
+    products: [{ id: 1, name: "regular" }],
+    projects: [
+      { id: 8, name: "standalone", hasProduct: "0" },
+      { id: 7, name: "regular", hasProduct: 1 },
+      { id: 6, hasProduct: 0 },
+    ],
+    "projects/6/bugs": [],
+    "projects/8/bugs": [...rows, { product: 1 }],
+    "products/1/bugs": [],
+    "products/1/projects": [{ id: 7 }],
+    "products/9/projects": [{ id: 8 }],
+    "products/9/bugs": [
+      ...rows.map((b) => ({
+        ...b,
+        status: "active",
+        assignedTo: { account: "me" },
+      })),
+      { id: 4, status: "active", assignedTo: "other" },
+    ],
+  };
+  let reads = 0;
+  const c = {
+    me: async () => ({ account: "me" }),
+    pages: async (path) => {
+      assert.ok(data[path], path);
+      return data[path];
+    },
+    api: async (path) => {
+      assert.equal(path, "products/9");
+      reads++;
+      return { id: 9, name: "shadow", shadow: "1" };
+    },
+  };
+  assert.deepEqual(
+    (await list(c, {}, true)).map((b) => b.id).sort(),
+    [1, 2, 3],
+  );
+  assert.equal(reads, 1);
+  assert.equal((await dashboard(c, {})).active, 3);
+  const result = await catalog(c);
+  assert.equal(choosePair(result.pairs, "8").product.id, 9);
+  assert.deepEqual(
+    result.unlinkedProjects.map((p) => p.id),
+    [6],
+  );
+  assert.equal((await list(c, { product: "9" }, true)).length, 3);
+  assert.equal(reads, 3);
+});
+
+import { myWork } from "../dist/my.js";
+function myFixture(load) {
+  return {
+    scope: { product: "1", project: "2" },
+    me: async () => ({ account: "tester" }),
+    request: async (path, method, body, context) => {
+      assert.equal(method, "GET");
+      assert.equal(body, undefined);
+      assert.equal(context, "my");
+      const [, mode, type, page] = path.match(
+        /^\/my-work-(\w+)-(\w+)-0-id_desc-0-100-(\d+)\.json$/,
+      );
+      assert.equal(type, mode === "testcase" ? "assigntome" : "assignedTo");
+      const data = { mode, type, ...load(mode, +page) };
+      return Response.json({ status: "success", data: JSON.stringify(data) });
+    },
+  };
+}
+test("my work spans projects and keeps same IDs across sections", async () => {
+  const keys = {
+    task: "tasks",
+    story: "stories",
+    requirement: "stories",
+    epic: "stories",
+    bug: "bugs",
+    testcase: "cases",
+    testtask: "tasks",
+  };
+  const c = myFixture((mode, page) => ({
+    pager: {
+      pageID: page,
+      recTotal: mode === "bug" ? 3 : 1,
+      pageTotal: mode === "bug" ? 2 : 1,
+    },
+    [keys[mode]]:
+      mode === "bug"
+        ? page === 1
+          ? [
+              { id: 3, project: 4, steps: "private" },
+              { id: 2, project: 5 },
+            ]
+          : [{ id: 2 }, { id: 1 }]
+        : { 1: { id: 1, name: mode } },
+  }));
+  const result = await myWork(c);
+  assert.equal(result.total, 9);
+  assert.equal(result.counts.bug, 3);
+  assert.equal(result.items[0].title, "task");
+  assert.ok(!JSON.stringify(result).includes("private"));
+  assert.deepEqual(
+    (await myWork(c, "bug")).items.map((b) => b.id),
+    [3, 2, 1],
+  );
+});
+test("my work distinguishes empty, malformed and incomplete results", async () => {
+  const empty = myFixture(() => ({
+    bugs: [],
+    pager: { pageID: 1, recTotal: 0, pageTotal: 0 },
+  }));
+  assert.equal((await myWork(empty, "bug")).total, 0);
+  await assert.rejects(myWork(empty, "unknown"), /未知/);
+  await assert.rejects(myWork(empty, "task"), /无效/);
+  await assert.rejects(
+    myWork(
+      myFixture((_, page) => ({
+        bugs: [{ id: 1 }],
+        pager: { pageID: page, recTotal: 2, pageTotal: 2 },
+      })),
+      "bug",
+    ),
+    /分页不完整/,
+  );
+  await assert.rejects(
+    myWork(
+      { ...empty, request: async () => new Response("<html>login</html>") },
+      "bug",
+    ),
+    /非预期/,
+  );
+});
+
+test("image download handles HTML homepage on query routes and validates fallback bytes", async () => {
+  const { readFile, unlink, rmdir } = await import("node:fs/promises");
+  const { dirname } = await import("node:path");
+  const bug = {
+    id: 7,
+    actions: {},
+    steps:
+      '<img src="/zentao/zentao/index.php?m=file&amp;f=read&amp;t=png&amp;fileID=17">',
+  };
+  const png = Buffer.from("89504e470d0a1a0a", "hex");
+  const paths = [];
+  const homepage = () =>
+    new Response("<html>home</html>", {
+      headers: { "Content-Type": "text/html; charset=utf-8" },
+    });
+  for (const fallback of [false, true]) {
+    paths.length = 0;
+    const result = await download(
+      {
+        request: async (path, method, body, id) => {
+          assert.equal(id, 7);
+          assert.equal(method, "GET");
+          paths.push(path);
+          return fallback && paths.length === 1
+            ? homepage()
+            : new Response(png);
+        },
+      },
+      bug,
+      17,
+    );
+    try {
+      assert.deepEqual(await readFile(result.path), png);
+      assert.deepEqual(paths, [
+        "/index.php?m=file&f=read&fileID=17",
+        ...(fallback ? ["/file-read-17.png"] : []),
+      ]);
+    } finally {
+      await unlink(result.path);
+      await rmdir(dirname(result.path));
+    }
+  }
+  await assert.rejects(
+    download({ request: async () => homepage() }, bug, 17),
+    /不可读取/,
+  );
+  await assert.rejects(
+    download(
+      {
+        request: async (p) =>
+          p.startsWith("/index") ? homepage() : new Response("invalid"),
+      },
+      bug,
+      17,
+    ),
+    /未获得有效附件/,
+  );
+});
+
+import { createServer } from "node:http";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+for (const pathInfo of [true, false]) {
+  test(
+    "CLI comment validates string IDs and posts once: " +
+      (pathInfo ? "PATH_INFO" : "query"),
+    async (t) => {
+      const dir = await temporary(t);
+      const bug = { id: "17", status: "active", actions: [] };
+      const posts = [];
+      const server = createServer(async (req, res) => {
+        let result;
+        if (req.url === "/api.php/v1/user")
+          result = { profile: { account: "alice", id: 1 } };
+        else if (req.url === "/api.php/v1/bugs/17") result = bug;
+        else if (req.url === "/bug-view-17.json" && req.method === "GET") {
+          if (!pathInfo) {
+            res.writeHead(404);
+            res.end();
+            return;
+          }
+          result = { status: "success", data: JSON.stringify({ bug }) };
+        } else if (req.method === "POST") {
+          let body = "";
+          req.setEncoding("utf8");
+          for await (const chunk of req) body += chunk;
+          posts.push(req.url);
+          if (body.includes('name="actioncomment"') && body.includes("回归"))
+            bug.actions.push({
+              id: "2",
+              actor: "alice",
+              action: "commented",
+              comment: "回归",
+            });
+          result = { status: "success" };
+        } else {
+          res.writeHead(404);
+          res.end();
+          return;
+        }
+        res.end(JSON.stringify(result));
+      });
+      await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+      t.after(() => server.close());
+      await writeFile(
+        join(dir, "dev.json"),
+        JSON.stringify({
+          base: "http://127.0.0.1:" + server.address().port,
+          token: "testsecret",
+        }),
+      );
+      const args = [
+        "dist/index.js",
+        "--profile",
+        "dev",
+        "bug",
+        "comment",
+        "17",
+        "--comment",
+        "回归",
+        "--expect-account",
+        "alice",
+        "--expect-version",
+        revision(bug),
+        "--request-id",
+        "comment-test",
+      ];
+      for (let i = 0; i < 2; i++) {
+        const result = await promisify(execFile)(process.execPath, args, {
+          env: { ...process.env, ZT_HOME: dir, ZT_PROXY: "direct" },
+          timeout: 10000,
+        });
+        assert.equal(JSON.parse(result.stdout).id, "2");
+      }
+      assert.deepEqual(posts, [
+        pathInfo
+          ? "/action-comment-bug-17.json"
+          : "/index.php?m=action&f=comment&objectType=bug&objectID=17",
+      ]);
+    },
+  );
+}
+
+test("edit-comment only writes latest owned editable comment and preserves images", async (t) => {
+  const dir = await temporary(t);
+  const pic = join(dir, "sample.png");
+  await writeFile(
+    pic,
+    Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=",
+      "base64",
+    ),
+  );
+  const old = '<p>old</p><img src="/zentao/file-read-7.png" />';
+  const action = {
+    id: "9",
+    objectID: "17",
+    objectType: "bug",
+    actor: "张三",
+    action: "commented",
+    comment: old,
+  };
+  const bug = {
+    id: "17",
+    status: "active",
+    actions: [action, { ...action, id: "8" }],
+  };
+  let allowed = true,
+    duplicate = false,
+    conflict = false;
+  const writes = [];
+  const server = createServer(async (req, res) => {
+    const path = req.url.slice("/zentao".length);
+    const reply = (data) => res.end(JSON.stringify(data));
+    if (req.method === "POST") writes.push(path);
+    if (path === "/api.php/v1/user")
+      return reply({
+        profile: { account: "alice", id: "1", realname: "张三" },
+      });
+    if (path === "/api.php/v1/users?page=1&limit=100")
+      return reply({
+        users: [
+          { account: "alice", realname: "张三" },
+          ...(duplicate ? [{ account: "bob", realname: "张三" }] : []),
+        ],
+        total: duplicate ? 2 : 1,
+      });
+    if (path === "/api.php/v1/bugs/17") return reply(bug);
+    if (path === "/bug-view-17.html") {
+      const panel = {
+        objectID: 17,
+        objectType: "bug",
+        actions: [{ ...action, commentEditable: allowed }],
+        title: "历史",
+      };
+      return res.end(
+        '<div zui-create-historyPanel="' +
+          JSON.stringify(panel).replaceAll('"', "&quot;") +
+          '"></div>',
+      );
+    }
+    if (path === "/action-editComment-9.html" && req.method === "GET")
+      return res.end(
+        '<form action="/zentao/action-editComment-9.html"><zen-editor name="lastComment" upload-url="/zentao/file-ajaxUpload-abc.html"><article slot="content">' +
+          action.comment +
+          '</article></zen-editor><input name="uid" value="abc"></form>',
+      );
+    if (req.method === "POST") {
+      const form = await new Response(req, {
+        headers: { "content-type": req.headers["content-type"] },
+      }).formData();
+      if (
+        path === "/file-ajaxUpload-abc.html" &&
+        form.get("imgFile")?.type === "image/png"
+      ) {
+        if (conflict) action.comment = "other edit";
+        return reply({ error: 0, url: "/zentao/file-read-12.png" });
+      }
+      if (path === "/action-editComment-9.html" && form.get("uid") === "abc") {
+        action.comment = form.get("lastComment");
+        return reply({ result: "success" });
+      }
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => server.close());
+  await writeFile(
+    join(dir, "dev.json"),
+    JSON.stringify({
+      base: "http://127.0.0.1:" + server.address().port + "/zentao",
+      token: "testsecret",
+    }),
+  );
+  const run = async (...args) =>
+    JSON.parse(
+      (
+        await promisify(execFile)(
+          process.execPath,
+          [
+            "dist/index.js",
+            "--profile",
+            "dev",
+            "bug",
+            "edit-comment",
+            "17",
+            "--comment-id",
+            ...args,
+          ],
+          {
+            env: { ...process.env, ZT_HOME: dir, ZT_PROXY: "direct" },
+            timeout: 10000,
+          },
+        )
+      ).stdout,
+    );
+  const mixed = ["9", "--comment", "<前>{{image}}后", "--file", pic];
+  await assert.rejects(run("8", "--file", pic), /最后一条/);
+  action.actor = "bob";
+  await assert.rejects(run(...mixed), /他人/);
+  action.actor = "张三";
+  duplicate = true;
+  await assert.rejects(run(...mixed), /不唯一/);
+  duplicate = false;
+  allowed = false;
+  await assert.rejects(run(...mixed), /未允许/);
+  allowed = true;
+  await assert.rejects(run("9", "--comment", "{{image}}"), /--file/);
+  assert.ok((await run(...mixed, "--dry-run")).dryRun);
+  assert.deepEqual(writes, []);
+  const opts = [
+    "--expect-account",
+    "alice",
+    "--expect-version",
+    revision(bug),
+    "--request-id",
+    "edit9",
+  ];
+  assert.equal((await run(...mixed, ...opts)).id, 9);
+  assert.match(
+    action.comment,
+    /&lt;前&gt;.*file-read-12.png.*后.*file-read-7.png/,
+  );
+  assert.ok((await run(...mixed, ...opts)).replayed);
+  assert.equal(writes.length, 2);
+  await assert.rejects(run(...mixed, "--replace-images", "--append"), /不能与/);
+  await run(...mixed, "--replace-images");
+  assert.match(action.comment, /file-read-12.png/);
+  assert.doesNotMatch(action.comment, /file-read-7.png/);
+  await assert.rejects(run("9", "--remove-image", "7"), /没有该图片/);
+  await run("9", "--remove-image", "12");
+  assert.equal(action.comment, "<p>&lt;前&gt;</p><p>后</p>");
+  const saved = action.comment;
+  await run("9", "--file", pic);
+  assert.ok(action.comment.startsWith(saved));
+  await run("9", "--append", "--comment", "追加");
+  assert.ok(action.comment.endsWith("<p>追加</p>"));
+  const before = writes.length;
+  conflict = true;
+  await assert.rejects(run(...mixed), /BUG_STATE_CHANGED/);
+  assert.equal(writes.length, before + 1);
+  assert.equal(action.comment, "other edit");
 });

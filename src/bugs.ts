@@ -1,3 +1,4 @@
+import { editComment } from "./edit-comment.js";
 import { revision } from "./guard.js";
 import { list, summary } from "./search.js";
 import { Client, Row, check, numberId } from "./client.js";
@@ -118,6 +119,8 @@ export async function bugs(c: Client, op: string, arg: string, o: Options) {
       return context(c, bug);
     case "history":
       return history(bug);
+    case "edit-comment":
+      return editComment(c, bug, o);
     case "comments":
       return history(bug).filter((a) => a.comment?.trim());
     case "files":
