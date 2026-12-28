@@ -10,6 +10,8 @@ import {
   unlink,
 } from "node:fs/promises";
 
+import { sameFile } from "./path-identity.js";
+
 export async function manageSkills(
   operation: "install" | "uninstall",
   requested: string[],
@@ -34,11 +36,7 @@ export async function manageSkills(
       if (e.code !== "ENOENT") throw e;
       return null;
     });
-    if (
-      existing &&
-      (!existing.isSymbolicLink() ||
-        (await realpath(target).catch(() => null)) !== source)
-    )
+    if (existing && (!existing.isSymbolicLink() || !sameFile(target, source)))
       throw Error("SKILL_CONFLICT：已有其他安装，未覆盖 " + target);
     plan.push({ source, target, exists: !!existing });
   }

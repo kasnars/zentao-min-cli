@@ -5,7 +5,9 @@ import {
   readFileSync,
   writeFileSync,
   rmSync,
-  realpathSync,
+  statSync,
+  symlinkSync,
+  unlinkSync,
   lstatSync,
   readdirSync,
   cpSync,
@@ -36,6 +38,16 @@ const nodeModules =
     : join(prefix, "lib", "node_modules");
 const installed = join(nodeModules, ...pkg.name.split("/"));
 const skill = (role) => join(home, "skills", "zentao-min-" + role);
+// Independently prove the link resolves to the exact installed file,
+// even when Windows expands an 8.3 path alias through a junction.
+const assertSameFile = (actual, expected) => {
+  const a = statSync(actual, { bigint: true });
+  const b = statSync(expected, { bigint: true });
+  assert.equal(a.dev, b.dev);
+  assert.notEqual(a.ino, 0n);
+  assert.equal(a.ino, b.ino);
+};
+
 const npmRun = (args, cwd = root) =>
   execFileSync(process.execPath, [npm, ...args], {
     cwd,
@@ -80,9 +92,9 @@ try {
   assert.match(run("zt --help"), /skills install/);
   run("zt skills install");
   for (const role of ["dev", "qa"]) {
-    assert.equal(
-      realpathSync(skill(role)),
-      realpathSync(join(installed, "skills", "zentao-min-" + role)),
+    assertSameFile(
+      skill(role),
+      join(installed, "skills", "zentao-min-" + role),
     );
     const result = JSON.parse(
       execFileSync(
@@ -146,9 +158,9 @@ try {
   assert.equal(run("zt --version"), nextPkg.version);
   assert.equal(readFileSync(loginFile, "utf8"), fixture);
   for (const role of ["dev", "qa"]) {
-    assert.equal(
-      realpathSync(skill(role)),
-      realpathSync(join(installed, "skills", "zentao-min-" + role)),
+    assertSameFile(
+      skill(role),
+      join(installed, "skills", "zentao-min-" + role),
     );
     const result = JSON.parse(
       execFileSync(
@@ -159,6 +171,8 @@ try {
     );
     assert.equal(result.ok, true);
   }
+  // Reinstall after upgrading, then uninstall through the same package path.
+  run("zt skills install");
   run("zt skills uninstall dev");
   assert.throws(() => lstatSync(skill("dev")));
   mkdirSync(skill("dev"), { recursive: true });
@@ -170,6 +184,20 @@ try {
   assert(lstatSync(skill("qa")).isSymbolicLink());
   run("zt skills uninstall qa");
   assert.throws(() => lstatSync(skill("qa")));
+  const other = join(temp, "unrelated skill directory");
+  mkdirSync(other);
+  writeFileSync(join(other, "marker.txt"), "keep");
+  symlinkSync(
+    other,
+    skill("qa"),
+    process.platform === "win32" ? "junction" : "dir",
+  );
+  assert.throws(() => run("zt skills install qa"));
+  assert.throws(() => run("zt skills uninstall qa"));
+  assertSameFile(skill("qa"), other);
+  assert.equal(readFileSync(join(other, "marker.txt"), "utf8"), "keep");
+  unlinkSync(skill("qa"));
+
   npmRun(["uninstall", "--global", "--prefix", prefix, pkg.name]);
   assert.equal(readFileSync(loginFile, "utf8"), fixture);
   console.log(

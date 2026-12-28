@@ -1,6 +1,5 @@
 #!/usr/bin/env node
 import { isAbsolute } from "node:path";
-import { realpathSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { agentArgs, receipt, failure } from "./agent.js";
@@ -14,6 +13,7 @@ import { guarded } from "./guard.js";
 import { myWork } from "./my.js";
 import { bugs } from "./bugs.js";
 import { manageSkills } from "./skills.js";
+import { sameFile } from "./path-identity.js";
 const help = `zt --version
 zt skills install|uninstall [dev|qa]
 zt --cwd PATH <command>  使用指定目录绑定
@@ -364,6 +364,6 @@ export async function runSkill(role: "dev" | "qa", args: string[]) {
 }
 if (
   process.argv[1] &&
-  realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)
+  sameFile(process.argv[1], fileURLToPath(import.meta.url))
 )
   await execute(process.argv.slice(2));
