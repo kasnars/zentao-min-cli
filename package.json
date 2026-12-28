@@ -1,7 +1,6 @@
 {
-  "name": "zentao-min-cli",
+  "name": "@kasnars/zentao-min-cli",
   "version": "0.1.0",
-  "private": true,
   "type": "module",
   "engines": {
     "node": ">=22"
@@ -22,7 +21,9 @@
     "test": "npm run build && node --test tests/core.mjs tests/network.mjs",
     "prepack": "npm run build",
     "test:agent": "npm run build && node tests/agent-flow.mjs",
-    "test:docker": "npm run build && node tests/docker.mjs"
+    "test:docker": "npm run build && node tests/docker.mjs",
+    "test:package": "node tests/package.mjs",
+    "skills:uninstall": "node scripts/install-skills.mjs --uninstall"
   },
   "devDependencies": {
     "@types/node": "^22.20.8",
@@ -30,8 +31,21 @@
     "typescript": "^5.9.3"
   },
   "dependencies": {
-    "playwright-core": "^1.66.1",
-    "undici": "^7.30.5"
+    "playwright-core": "1.66.1",
+    "undici": "7.30.5"
   },
-  "license": "MIT"
+  "license": "MIT",
+  "description": "Unofficial, AI-focused CLI for legacy ZenTao bug workflows",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kasnars/zentao-min-cli.git"
+  },
+  "homepage": "https://github.com/kasnars/zentao-min-cli#readme",
+  "bugs": {
+    "url": "https://github.com/kasnars/zentao-min-cli/issues"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  }
 }

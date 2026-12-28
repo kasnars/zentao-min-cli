@@ -130,11 +130,17 @@ export async function doctor(o: Record<string, string>) {
                       join(
                         dir,
                         "node_modules",
-                        "zentao-min-cli",
+                        ...pkg.name.split("/"),
                         "dist",
                         "index.js",
                       ),
-                      join(dir, "..", "zentao-min-cli", "dist", "index.js"),
+                      join(
+                        dir,
+                        "..",
+                        ...pkg.name.split("/"),
+                        "dist",
+                        "index.js",
+                      ),
                     ].map((p) => realpath(p).catch(() => "")),
                   )
                 ).includes(entry)),
@@ -145,7 +151,7 @@ export async function doctor(o: Record<string, string>) {
       }
       throw Error("PATH 中未找到 zt，当前使用 " + entry);
     },
-    "核对 npm link 和 PATH",
+    "核对全局 npm 安装（或 npm link）和 PATH",
     true,
   );
   await probe(
