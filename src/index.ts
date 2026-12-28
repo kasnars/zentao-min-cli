@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { isAbsolute } from "node:path";
-import { realpathSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { agentArgs, receipt, failure } from "./agent.js";
 import { parseArgs } from "node:util";
@@ -12,7 +12,11 @@ import { aggregate, dashboard, duplicates } from "./search.js";
 import { guarded } from "./guard.js";
 import { myWork } from "./my.js";
 import { bugs } from "./bugs.js";
-const help = `zt --cwd PATH <command>  使用指定目录绑定
+import { manageSkills } from "./skills.js";
+import { sameFile } from "./path-identity.js";
+const help = `zt --version
+zt skills install|uninstall [dev|qa]
+zt --cwd PATH <command>  使用指定目录绑定
 zt --agent --cwd ABSOLUTE_PATH --profile NAME <command>  JSON 输出，写入需 --expect-account、--request-id，已有单需 --expect-version
 zt init [--profile dev|qa --url URL --account ACCOUNT --product N --project N --execution N --module N]
 zt bind [--profile NAME --product N --project N --execution N --module N]
@@ -43,6 +47,22 @@ zt bug resolve ID --assigned-to QA --resolved-build BUILD --comment TEXT
 zt bug verify ID --result pass|fail --comment TEXT [--assigned-to DEV]
 zt bug close ID --comment TEXT | bug delete ID --confirm ID`;
 async function main(args: string[], agent: boolean) {
+  if (!agent && args.length === 1 && args[0] === "--version") {
+    const pkg = JSON.parse(
+      await readFile(new URL("../package.json", import.meta.url), "utf8"),
+    );
+    console.log(pkg.version);
+    return;
+  }
+  if (!agent && args[0] === "skills" && !args.includes("--help")) {
+    const [, operation, ...roles] = args;
+    check(
+      operation === "install" || operation === "uninstall",
+      "INVALID_ARGUMENT：zt skills install|uninstall [dev|qa]",
+    );
+    await manageSkills(operation, roles);
+    return;
+  }
   if (!args.length || args.includes("--help")) {
     if (agent) return { help };
     console.log(help);
@@ -174,7 +194,8 @@ async function main(args: string[], agent: boolean) {
     upload: "file comment",
     download: "file",
     comment: "file comment",
-    "edit-comment": "comment-id remove-image comment file append replace-images dry-run",
+    "edit-comment":
+      "comment-id remove-image comment file append replace-images dry-run",
     "log-time": "minutes work",
     assign: "assigned-to comment",
     confirm: "assigned-to comment",
@@ -343,6 +364,6 @@ export async function runSkill(role: "dev" | "qa", args: string[]) {
 }
 if (
   process.argv[1] &&
-  realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)
+  sameFile(process.argv[1], fileURLToPath(import.meta.url))
 )
   await execute(process.argv.slice(2));

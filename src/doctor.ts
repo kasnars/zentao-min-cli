@@ -18,6 +18,7 @@ import { homedir, tmpdir } from "node:os";
 import { Client, check, Row, numberId, address } from "./client.js";
 import { auth, home } from "./auth.js";
 import { binding } from "./config.js";
+import { sameFile } from "./path-identity.js";
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 export async function workspaces() {
   const path = join(home, "workspaces");
@@ -122,22 +123,18 @@ export async function doctor(o: Record<string, string>) {
           )
         ) {
           check(
-            (await realpath(file)) === entry ||
+            sameFile(file, entry) ||
               (process.platform === "win32" &&
-                (
-                  await Promise.all(
-                    [
-                      join(
-                        dir,
-                        "node_modules",
-                        "zentao-min-cli",
-                        "dist",
-                        "index.js",
-                      ),
-                      join(dir, "..", "zentao-min-cli", "dist", "index.js"),
-                    ].map((p) => realpath(p).catch(() => "")),
-                  )
-                ).includes(entry)),
+                [
+                  join(
+                    dir,
+                    "node_modules",
+                    ...pkg.name.split("/"),
+                    "dist",
+                    "index.js",
+                  ),
+                  join(dir, "..", ...pkg.name.split("/"), "dist", "index.js"),
+                ].some((p) => sameFile(p, entry))),
             "PATH 中的 zt 指向其他安装目录 " + file,
           );
           return { version: pkg.version, entry, path: file };
@@ -145,7 +142,7 @@ export async function doctor(o: Record<string, string>) {
       }
       throw Error("PATH 中未找到 zt，当前使用 " + entry);
     },
-    "核对 npm link 和 PATH",
+    "核对全局 npm 安装（或 npm link）和 PATH",
     true,
   );
   await probe(
@@ -217,8 +214,7 @@ export async function doctor(o: Record<string, string>) {
             const target = await realpath(entry).catch(() => null);
             check(target, "缺少 Agent 入口 zt.mjs");
             check(
-              target ===
-                (await realpath(join(dirname(join(root, rel)), "zt.mjs"))),
+              sameFile(target, join(dirname(join(root, rel)), "zt.mjs")),
               "Agent 入口指向其他安装目录，请检查 Skill 链接",
             );
             return p;

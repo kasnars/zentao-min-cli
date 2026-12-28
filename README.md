@@ -33,9 +33,37 @@ zt --cwd /path/to/shop-web bug context 123
 
 ## 快速开始
 
-需要 Node.js 22+、npm 和 Git。使用默认浏览器登录时，本机还需要 Chrome 或 Edge。
+需要 Node.js 22+ 和 npm。使用默认浏览器登录时，本机还需要 Chrome 或 Edge。
 
 ### 1. 安装一次
+
+```sh
+npm install -g @kasnars/zentao-min-cli
+zt --version
+zt skills install
+zt --help
+```
+
+只用 CLI 时可省略 Skill 安装。两个角色也可分别安装：`zt skills install dev` 或 `zt skills install qa`。
+
+升级（保留本机登录及项目绑定）：
+
+```sh
+npm install -g @kasnars/zentao-min-cli@latest
+zt --version
+```
+
+已安装的 Skill 链接指向同一个全局包目录，正常升级后自动使用新版本；无需复制文件。升级前结束正在执行的 CLI 命令。如果换了 npm 全局安装目录，需先从旧安装卸载 Skill，再在新安装中重新安装。需要回退时，安装已发布的指定版本。
+
+卸载（先解除 Skill 链接，保留登录配置）：
+
+```sh
+zt skills uninstall
+npm uninstall -g @kasnars/zentao-min-cli
+```
+
+<details>
+<summary>从源码开发或安装</summary>
 
 ```sh
 git clone https://github.com/kasnars/zentao-min-cli.git
@@ -47,7 +75,9 @@ npm link
 zt --help
 ```
 
-当前从源码安装。保留此目录，`npm link` 和下方的 Skill 都会引用它。更新源码后重新执行 `npm ci && npm run build`。
+保留源码目录；更新时执行 `git pull --ff-only`、`npm ci`、`npm run build`。从源码切换到全局 npm 包时，先在更新后的旧源码目录执行 `npm run skills:uninstall`，再按上面的 npm 安装流程操作。已有其他来源的 Skill 不会被覆盖；确认旧链接后再迁移，不要删除自己的 Skill 文件。
+
+</details>
 
 ### 2. 让 Agent 绑定当前仓库
 
@@ -92,9 +122,9 @@ zt bug context 123         # 换成列表中实际存在的编号
 
 ### 接入 Codex
 
-在源码根目录运行 `npm run skills:install`，默认安装两个角色。只需一个时运行 `npm run skills:install -- dev` 或 `npm run skills:install -- qa`。macOS 与 Linux 使用目录符号链接，Windows 使用目录联接。已有不同来源的安装会保留并提示冲突。可用 CODEX_HOME 指定配置目录。
+执行 `zt skills install`，默认安装两个角色。只需一个时运行 `zt skills install dev` 或 `zt skills install qa`。macOS 与 Linux 使用目录符号链接，Windows 使用目录联接。已有不同来源的安装会保留并提示冲突。可用 CODEX_HOME 指定配置目录。
 
-只通过 Skill 调用时可省略 npm link。Windows PowerShell 若限制脚本，可用 `npm.cmd`、`zt.cmd`。带空格的路径要加引号。Linux 无图形桌面时浏览器登录不可用，可在终端用 `zt login --profile dev --url https://pm.example.com --account developer --mode password` 按提示登录。密码不会作为命令参数传入。
+从源码安装且只通过 Skill 调用时可省略 npm link。Windows PowerShell 若限制脚本，可用 `npm.cmd`、`zt.cmd`。带空格的路径要加引号。Linux 无图形桌面时浏览器登录不可用，可在终端用 `zt login --profile dev --url https://pm.example.com --account developer --mode password` 按提示登录。密码不会作为命令参数传入。
 
 [开发 Skill](skills/zentao-min-dev/SKILL.md) 使用 `dev` 配置，[测试 Skill](skills/zentao-min-qa/SKILL.md) 使用 `qa` 配置。若一台电脑需要两个角色，在同一站点为测试账号单独登录一次。
 
@@ -280,7 +310,7 @@ $env:ZT_TIMEOUT_MS = "60000"
 首次使用、切换仓库或命令异常时，在业务目录运行 `zt doctor`。也可用 `zt --cwd /path/to/repo doctor --profile dev`。诊断只读访问禅道，不启动浏览器、不自动续登。它会在临时目录创建并移除一个测试文件。
 
 - 先看 `ok` 和 `checks`。关键项失败退出码为 1，按对应的 `fix` 处理。浏览器、PATH、Skill 和可用构建等警告单独计数。跳过的检查不代表成功。
-- 检查 Node.js、当前 CLI 版本与路径、源码和编译产物时间、临时目录、浏览器可执行文件、两份 Skill 与当前包的一致性。若 dist 缺失导致命令无法启动，先在 CLI 仓库运行 `npm run build`。
+- 检查 Node.js、当前 CLI 版本与路径、源码和编译产物时间、临时目录、浏览器可执行文件、两份 Skill 与当前包的一致性。若 dist 缺失导致命令无法启动，全局安装请重新安装 npm 包，源码安装请运行 `npm run build`。
 - 分开检查目录绑定、账号配置、接口连通性和登录身份。匿名探测收到 401/403 只说明接口可达，登录结果看 session。继续检查产品可见性、项目关联、已选执行和模块以及构建。诊断不会验证实际写权限。
 - `zt workspace list` 查看本机绑定，`zt workspace current` 查看当前目录，`zt workspace doctor` 等同于 `zt doctor`。
 
@@ -416,6 +446,7 @@ zt --profile dev bug edit-comment 123 --comment-id 456 --append --comment "操�
 
 ```sh
 npm test      # 编译和离线测试，不访问禅道
+npm run test:package # 安装包、升级、Skill 安装/卸载验证
 ```
 
 [Docker 集成测试](tests/docker.mjs) 需要两个不同账号 `dev` 和 `qa` 登录同一个本地回环站点。依次传入产品、项目、执行、模块和需求 ID。
@@ -441,3 +472,9 @@ npm run test:agent -- /work/zt-test 56 34 12
 本项目免费提供，采用 [MIT 许可证](LICENSE)，允许商业使用、修改和分发。分发本软件的副本或实质性部分时，请保留版权声明和许可声明。
 
 使用前请阅读[免责声明](DISCLAIMER.md)与[第三方声明](NOTICE.md)。向 AI 提供 Bug 详情、评论和截图前，请确认你有权将这些数据交给所选服务处理。
+
+### 维护者发布流程
+
+第一次发布前，先完成 npm 账号验证和 2FA，在干净环境完成 `npm test`、`npm run test:package` 和 `npm pack --dry-run`，确认公开包名与包内容后手工执行 `npm publish --access public`。npm 同名同版本不可重复发布。
+
+首次成功后，在 npm 包的 Trusted Publishing 设置中授权本仓库（kasnars/zentao-min-cli）的 `npm-release.yml` 工作流。不要把 npm Token 写入仓库。以后提高版本号并提交到 main，再推送与 package.json 版本完全匹配的稳定版本 Git tag（例如 `v0.1.1`），工作流会先运行三平台、两 Node 版本兼容性测试，全部通过后通过 OIDC 发布。未配置可信发布前不要推送发布 tag。
